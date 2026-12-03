@@ -114,6 +114,67 @@ If you set a modifier mapping for the Mac's screen earlier, set it back to its d
 
 Repeat step 4 whenever you switch Deskflow between server and client.
 
+### Keep Toshy in step with Deskflow
+
+Toshy looks for Deskflow once, when it starts, and then follows the log.  It loses track in three cases:
+
+- Deskflow starts after Toshy, which can happen at login.
+- Deskflow restarts.
+- Deskflow replaces or trims its log.  At a Debug log level, that happens every few minutes.
+
+Toshy then translates keys for the wrong machine.  ⌘C can reach the Mac as Ctrl+Shift+C, or ⌘ can stop working on the iMac itself.  A small background service fixes this.  It restarts Toshy whenever the Deskflow server starts or its log is replaced or trimmed.
+
+1. 🟢 Save the watcher script.  In Konsole, run:
+
+   ```sh
+   mkdir -p ~/.local/bin
+   cat > ~/.local/bin/toshy-deskflow-watch <<'EOF'
+   #!/bin/bash
+   # Restart Toshy when the Deskflow server starts, or its log is replaced or trimmed.
+   LOG="$HOME/.local/state/Deskflow/deskflow.log"
+   state() { printf '%s %s\n' "$(pgrep -x deskflow-core | head -1)" "$(stat -c '%i %s' "$LOG" 2>/dev/null)"; }
+   read -r pid ino size <<<"$(state)"
+   while sleep 3; do
+       read -r npid nino nsize <<<"$(state)"
+       if { [ -n "$npid" ] && [ "$npid" != "$pid" ]; } ||
+          { [ -n "$nino" ] && [ "$nino" != "$ino" ]; } ||
+          { [ -n "$nsize" ] && [ -n "$size" ] && [ "$nsize" -lt "$size" ]; }; then
+           sleep 3
+           systemctl --user restart toshy-config.service
+           read -r npid nino nsize <<<"$(state)"
+       fi
+       pid=$npid ino=$nino size=$nsize
+   done
+   EOF
+   chmod +x ~/.local/bin/toshy-deskflow-watch
+   ```
+
+2. 🟢 Add it as a service that starts at login:
+
+   ```sh
+   mkdir -p ~/.config/systemd/user
+   printf '[Unit]\nDescription=Restart Toshy when Deskflow starts or replaces its log\nAfter=toshy-config.service\n\n[Service]\nExecStart=%%h/.local/bin/toshy-deskflow-watch\nRestart=always\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n' > ~/.config/systemd/user/toshy-deskflow-watch.service
+   systemctl --user daemon-reload
+   systemctl --user enable --now toshy-deskflow-watch.service
+   ```
+
+3. 🟢 Check that it's running:
+
+   ```sh
+   systemctl --user is-active toshy-deskflow-watch
+   ```
+
+   It should say `active`.
+
+Keep Deskflow's log level at **Info**.  The watcher copes with Debug, but every restart leaves Toshy unready for about 20 seconds.  During that time, ⌘ isn't translated on the iMac.
+
+To undo:
+
+```sh
+systemctl --user disable --now toshy-deskflow-watch
+rm ~/.local/bin/toshy-deskflow-watch ~/.config/systemd/user/toshy-deskflow-watch.service
+```
+
 ### The number pad on the Mac
 
 The number pad may type arrows and other navigation keys on the Mac, not digits.  That happens when Num Lock is off on the iMac.  Toshy makes the number pad type digits on the iMac regardless, but it steps aside while the pointer is on the Mac.
@@ -231,7 +292,7 @@ The mouse and keyboard still cross, but copied text doesn't, in either direction
 2. 🟡 If the limit is still 1024, raise it as in step 5.  Either way, quit Deskflow from the system tray and open it again.
 
 **With the iMac as server, ⌘ shortcuts act strangely on the Mac.**
-For example, ⌘⇧V pastes instead of opening a clipboard app, or a shortcut works one day and not the next.  Toshy has stopped stepping aside on the Mac.  It knows where the pointer is from the "switch from" lines in Deskflow's log.
+For example, ⌘⇧V pastes instead of opening a clipboard app, ⌘C doesn't copy, or a shortcut works one day and not the next.  ⌘ may also stop working on the iMac itself.  Toshy has lost track of which screen the pointer is on.  It knows where the pointer is from the "switch from" lines in Deskflow's log.  The watcher in [Keep Toshy in step with Deskflow](#keep-toshy-in-step-with-deskflow) prevents most cases.
 
 1. 🟢 Move the pointer to the Mac and back.  Then check the log recorded it:
 
